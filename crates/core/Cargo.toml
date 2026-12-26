@@ -1,0 +1,29 @@
+[package]
+name = "kilit-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.23.1"
+kilit-protocol.workspace = true
+kilit-providers.workspace = true
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["http1", "server", "client"] }
+hyper-rustls = { version = "0.27.11", default-features = false, features = ["http1", "aws-lc-rs", "native-tokio"] }
+hyper-util = { version = "0.1.22", features = ["client-legacy", "http1", "tokio"] }
+rand = "0.10.5"
+rcgen.workspace = true
+rustls-native-certs = "0.8.5"
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
+tokio-rustls.workspace = true
+tower-service = "0.3.3"
+zeroize.workspace = true
+flate2 = "1.1.11"
+memchr = "2.8.4"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"

@@ -1,0 +1,47 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: &documents [README.md, CONTRIBUTING.md, SECURITY.md, "assets/**", "packaging/**/*.md"]
+  pull_request:
+    paths-ignore: *documents
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push stops the tests of the older one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Nobody debugs here, and without this the tests compile faster.
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - uses: Swatinem/rust-cache@v2
+        with: { cache-on-failure: true }
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace --no-fail-fast
+      # Takes longer than the tests, so only for a version or when someone starts it by hand.
+      # It only collects the packages. Nothing here publishes them.
+      - run: packaging/package.sh
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        with: { name: "${{ matrix.os }}", path: dist }

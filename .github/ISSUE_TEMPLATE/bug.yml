@@ -1,0 +1,38 @@
+name: Something does not work
+description: A problem that is not about security
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not include** a real key, a `.env` file, or the complete output of a command. Repeat the problem with made-up data, such as `TEST_KEY`, `test-key-12345678` and `api.example.com`. [An example](../blob/main/CONTRIBUTING.md#report-a-bug)
+
+        Is it a way around the approval, or a way to read a key? Then follow [SECURITY.md](../blob/main/SECURITY.md) instead.
+  - type: input
+    id: system
+    attributes: { label: System, placeholder: "macOS 26.1 on Apple silicon, Debian 13, ..." }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Kilit version, description: "`kilit --version`" }
+    validations: { required: true }
+  - type: input
+    id: agent
+    attributes: { label: Agent, placeholder: "Claude Code, Codex, none, ..." }
+  - type: input
+    id: client
+    attributes: { label: What sends the request, description: The SDK or program with its version, placeholder: "Node 24.5 with fetch, Python requests 2.32, ..." }
+  - type: textarea
+    id: steps
+    attributes: { label: How to repeat it, description: With made-up names and values }
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: What you expected }
+    validations: { required: true }
+  - type: input
+    id: error
+    attributes: { label: What happened instead, description: "Only the kind of error or its one line, without keys, paths and addresses", placeholder: "certificate verify failed" }
+    validations: { required: true }
+  - type: input
+    id: workaround
+    attributes: { label: Way around it, if you found one }

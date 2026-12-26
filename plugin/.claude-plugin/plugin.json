@@ -1,0 +1,6 @@
+{
+  "name": "kilit",
+  "version": "0.1.0",
+  "description": "Use API keys without the agent seeing them. Needs the kilit command.",
+  "license": "MIT"
+}

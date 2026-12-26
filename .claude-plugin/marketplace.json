@@ -1,0 +1,11 @@
+{
+  "name": "kilit",
+  "owner": { "name": "Kilit contributors" },
+  "plugins": [
+    {
+      "name": "kilit",
+      "source": "./plugin",
+      "description": "Use API keys without the agent seeing them. Needs the kilit command."
+    }
+  ]
+}
