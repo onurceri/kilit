@@ -297,6 +297,12 @@ impl State {
 }
 
 impl State {
+    /// Whether the window returns to the front once a request is answered. One that opened
+    /// by itself and has nothing left to ask closes instead, so it stays where it is.
+    fn comes_back(&self, saved: Option<u64>) -> bool {
+        self.shown && (self.keep_open || self.items.iter().any(|i| Some(i.id) != saved))
+    }
+
     fn remind(&mut self, forgotten: bool) {
         if !forgotten {
             self.keep_open = true;
@@ -311,15 +317,37 @@ fn update(f: impl FnOnce(&mut State) + Send + 'static) {
     }
 }
 
+/// The system's prompt can leave the window behind those of other programs, and without an
+/// icon in the Dock it is hard to find there. `saved` is the request that was just approved.
+fn bring_back(saved: Option<u64>) {
+    let focus = move || {
+        update(move |s| {
+            if s.comes_back(saved)
+                && let Some(handle) = HANDLE.get()
+            {
+                handle.focus();
+            }
+        });
+    };
+    focus();
+    // The system may still be handing the focus to another program.
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(300));
+        focus();
+    });
+}
+
 /// Sends an answer without blocking the window: authentication can take a while.
 fn send(id: u64, request: Request, pasted: Option<Pasted>) {
     thread::spawn(move || {
         let approved = matches!(request, Request::Approve { .. });
         let (result, forgotten) = call_with_key(&request, pasted);
+        let saved = matches!(result, Ok(Response::Done)).then_some(id);
         update(move |s| {
             s.answered(id, approved, result);
             s.remind(forgotten);
         });
+        bring_back(saved);
         thread::sleep(FINISHED);
         update(|s| s.finished = None);
         close_if_done();
@@ -362,6 +390,7 @@ fn send_change(s: &mut State, request: Request) {
                 view::activity::load();
             }
         });
+        bring_back(None);
     });
 }
 

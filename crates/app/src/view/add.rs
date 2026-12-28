@@ -1,7 +1,7 @@
 //! Saving a key before any agent asks for it: first which service, then the key.
 
 use super::*;
-use crate::{call_with_key, update};
+use crate::{bring_back, call_with_key, update};
 use kilit_client::unexpected;
 use kilit_protocol::{Response, valid_host, valid_name};
 use kilit_providers::{ALL, Hosts, concern};
@@ -136,6 +136,7 @@ fn save(s: &mut State, _: &mut Tx) {
             s.added(name, result);
             s.remind(forgotten);
         });
+        bring_back(None);
     });
 }
 

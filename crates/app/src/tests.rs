@@ -48,6 +48,22 @@ fn save_without_a_key_only_explains() {
 }
 
 #[test]
+fn the_window_comes_back_unless_it_is_about_to_close() {
+    let mut s = State::new();
+    s.receive(vec![item(1, "FAL_KEY")], vec![]);
+    assert!(!s.comes_back(None), "a closed window stays closed");
+    s.shown = true;
+    // It opened by itself: back while something is left to answer.
+    assert!(s.comes_back(None) && !s.comes_back(Some(1)));
+    s.receive(vec![item(1, "FAL_KEY"), item(2, "OTHER_KEY")], vec![]);
+    assert!(s.comes_back(Some(1)));
+    s.receive(vec![], vec![]);
+    assert!(!s.comes_back(None));
+    s.keep_open = true;
+    assert!(s.comes_back(None));
+}
+
+#[test]
 fn an_approval_takes_the_key_out_of_the_field() {
     let mut s = State::new();
     s.receive(vec![item(1, "FAL_KEY")], vec![]);
