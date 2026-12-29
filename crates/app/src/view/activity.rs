@@ -9,7 +9,7 @@ use kilit_protocol::history::{Event, Filter, Happened, History, Project};
 use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
 
-/// How many events are shown at first, and how many more each time.
+/// How many events of a day are shown at first, and how many more each time.
 const ROWS: usize = 100;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -51,8 +51,8 @@ pub struct Activity {
     pub menu: Option<Part>,
     /// The days that the human opened or closed.
     pub days: BTreeMap<String, bool>,
-    /// Pages of `ROWS` beyond the first.
-    pub more: usize,
+    /// Pages of `ROWS` beyond the first, for each day.
+    pub more: BTreeMap<String, usize>,
     /// Nothing until the first answer.
     pub found: Option<Result<History, String>>,
 }
@@ -98,7 +98,8 @@ impl Activity {
                 self.filter.what = Happened::ALL.iter().find(|(_, w)| Some(*w) == value.as_deref()).map(|(h, _)| *h);
             }
         }
-        (self.menu, self.more) = (None, 0);
+        self.menu = None;
+        self.more.clear();
     }
 
     /// Everything that is in the history, so that no choice needs to be typed.
@@ -267,7 +268,8 @@ pub(super) fn page(s: &State, activity: &Activity, k: Look) -> El {
         let spoken = "Remove all filters".into();
         let clear = |s: &mut State, _: &mut Tx| {
             if let Some(a) = &mut s.activity {
-                (a.filter, a.span, a.menu, a.more) = (Filter::default(), Span::All, None, 0);
+                (a.filter, a.span, a.menu) = (Filter::default(), Span::All, None);
+                a.more.clear();
             }
         };
         (row().mr(-space::S2).child(small_button("clear-filters".into(), "Show all", spoken, k.accent, t, clear)), 60.0)
@@ -414,14 +416,13 @@ fn numbers(events: &[&Event]) -> String {
 }
 
 /// The events under the day they belong to, so that each one only needs its time. Only the
-/// newest day is open until the human opens others.
+/// newest day is open until the human opens others. Each day has its own limit, so that a busy
+/// one does not hide the events of the others.
 fn days(activity: &Activity, events: &[&Event], all: &[Event], s: &State, k: Look) -> El {
     let t = &k.t;
     let day = |seconds| time::local(seconds)[..10].to_owned();
     let today = day(now());
     let yesterday = time::day("yesterday").map(|(from, _)| day(from));
-    // Closed days take no part of the rows that are shown at once.
-    let (mut room, mut hidden) = (ROWS * (activity.more + 1), 0);
     let mut list = col().key("events").role("list").label("Events, newest first").w_full().gap(space::S2);
     for (i, events) in events.chunk_by(|a, b| day(a.time) == day(b.time)).enumerate() {
         let day = day(events[0].time);
@@ -439,27 +440,28 @@ fn days(activity: &Activity, events: &[&Event], all: &[Event], s: &State, k: Loo
                 }
             })
             .child(text(events.len().to_string()).font(type_::LABEL).color(t.text_secondary).a11y_hidden());
-        let shown = if open { events.len().min(room) } else { 0 };
-        if open {
-            (room, hidden) = (room - shown, hidden + events.len() - shown);
-        }
+        let pages = activity.more.get(&day).copied().unwrap_or(0) + 1;
+        let shown = if open { events.len().min(ROWS * pages) } else { 0 };
         let rows = events[..shown].iter().enumerate().flat_map(|(i, e)| {
             let separator = (i > 0).then(|| line(t));
             separator.into_iter().chain([event(e, all, s, k)])
         });
         let rows = (shown > 0).then(|| card(t).children(rows));
-        list = list.child(col().w_full().gap(space::S1).child(heading).children(rows));
+        let hidden = if open { events.len() - shown } else { 0 };
+        let more = (hidden > 0).then(|| {
+            let label = format!("Show {} more", hidden.min(ROWS));
+            let spoken = format!("{label} of {name}");
+            let id = day.clone();
+            let more = move |s: &mut State, _: &mut Tx| {
+                if let Some(a) = &mut s.activity {
+                    *a.more.entry(id.clone()).or_default() += 1;
+                }
+            };
+            row().w_full().center().child(small_button(format!("more {day}"), &label, spoken, k.accent, t, more))
+        });
+        list = list.child(col().w_full().gap(space::S1).child(heading).children(rows).children(more));
     }
-    if hidden == 0 {
-        return list;
-    }
-    let label = format!("Show {} more", hidden.min(ROWS));
-    let more = small_button("show-more".into(), &label, label.clone(), k.accent, t, |s: &mut State, _: &mut Tx| {
-        if let Some(a) = &mut s.activity {
-            a.more += 1;
-        }
-    });
-    col().w_full().gap(space::S3).child(list).child(row().w_full().center().child(more))
+    list
 }
 
 fn event(e: &Event, all: &[Event], s: &State, k: Look) -> El {

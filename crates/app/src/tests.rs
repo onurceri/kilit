@@ -633,18 +633,31 @@ fn only_the_newest_day_is_open_at_first() {
 }
 
 #[test]
-fn a_busy_day_is_shown_in_parts() {
-    let mut rt = page("activity");
-    let activity = rt.state.activity.as_mut().unwrap();
-    let Some(Ok(found)) = &mut activity.found else { panic!() };
-    found.events = vec![found.events[0].clone(); 250];
-    let mut more = |pages| {
-        rt.state.activity.as_mut().unwrap().more = pages;
-        rt.invalidate();
-        settle(&mut rt);
-        rt.find("show-more").is_some()
-    };
-    assert_eq!([0, 1, 2].map(&mut more), [true, true, false]);
+fn a_busy_day_is_shown_in_parts_and_hides_no_other_day() {
+    // High enough for all rows, so that each button can be pressed without scrolling.
+    let env = Env { system_dark: true, scale: 1.0 };
+    let mut rt = Runtime::new(state("activity"), view::view, (view::SIZE.0, 40_000.0), env);
+    rt.frame(0.0);
+    let Some(Ok(found)) = &mut rt.state.activity.as_mut().unwrap().found else { panic!() };
+    let (new, old) = (found.events[0].clone(), found.events.last().unwrap().clone());
+    let day = |time: u64| kilit_client::time::local(time)[..10].to_owned();
+    let (newest, oldest) = (day(new.time), day(old.time));
+    assert_ne!(newest, oldest);
+    found.events = [vec![new; 250], vec![old; 103]].concat();
+    rt.invalidate();
+    settle(&mut rt);
+    let (more_new, more_old) = (format!("more {newest}"), format!("more {oldest}"));
+    assert!(rt.find(&more_new).is_some() && rt.find(&more_old).is_none(), "the old day is closed");
+
+    // The newest day has more to show, and the old one still shows its own events.
+    press(&mut rt, &format!("day {oldest}"));
+    assert!(rt.find(&more_new).is_some() && rt.find(&more_old).is_some());
+    press(&mut rt, &more_old);
+    assert!(rt.find(&more_new).is_some() && rt.find(&more_old).is_none(), "only the old day grew");
+    press(&mut rt, &more_new);
+    assert!(rt.find(&more_new).is_some());
+    press(&mut rt, &more_new);
+    assert!(rt.find(&more_new).is_none());
 }
 
 #[test]
