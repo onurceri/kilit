@@ -26,6 +26,12 @@ Agents use:
   $ request NAME --replace            ask the human for a new key when the saved one fails
   $ run -- COMMAND [ARGS]             run a command that can use this project's keys
 
+For another key per environment or project, under the same variable:
+  $ request NAME --as VARIABLE --env-file FILE --host HOST
+                                      write VARIABLE=secret://NAME to FILE
+  $ run --env-file FILE -- COMMAND    read only FILE; may be repeated, a later one wins
+  $ list --env-file FILE              show what such a run would use
+
 You use:
   $ setup                             teach the agents on this computer to use it
   $ approve                           answer waiting requests in this terminal
@@ -45,6 +51,8 @@ You use:
 No command prints a key. Example:
   $ request FAL_KEY --host "*.fal.run"
   $ run -- npm run dev
+  $ request FAL_STAGING --as FAL_KEY --env-file .env.staging --host fal.run
+  $ run --env-file .env.staging -- npm run dev
 "#;
 
 const HELP: [&str; 2] = ["-h", "--help"];
@@ -56,7 +64,7 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     // Before anything else, so that asking about a command never runs it.
     let help = match args.as_slice() {
-        ["run", first, ..] => HELP.contains(first),
+        ["run", rest @ ..] => env_files(rest).is_ok_and(|(_, c)| c.first().is_some_and(|a| HELP.contains(a))),
         all => all.iter().any(|a| HELP.contains(a)),
     };
     if help || args == ["help"] {
@@ -64,11 +72,11 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let result = match args.as_slice() {
-        ["list"] => list(),
+        ["list", rest @ ..] => list(rest),
         // Agents like to repeat the hosts, which stay the same anyway.
         ["request", name, rest @ ..] if rest.contains(&"--replace") => replace(name),
         ["request", name, rest @ ..] => request(name, rest),
-        ["run", "--", command @ ..] | ["run", command @ ..] if !command.is_empty() => run::run(command),
+        ["run", rest @ ..] => run(rest),
         ["setup"] => setup::setup(),
         ["init"] => setup::init(),
         ["add", what, rest @ ..] => add::add(what, rest),
@@ -95,10 +103,7 @@ fn main() -> ExitCode {
             println!("{NAME} {}", env!("CARGO_PKG_VERSION"));
             Ok(ExitCode::SUCCESS)
         }
-        _ => {
-            eprint!("{}", USAGE.replace('$', COMMAND));
-            Ok(ExitCode::from(2))
-        }
+        _ => print_usage(),
     };
     result.unwrap_or_else(|message| {
         eprintln!("{COMMAND}: {message}");
@@ -106,20 +111,101 @@ fn main() -> ExitCode {
     })
 }
 
-fn request(name: &str, rest: &[&str]) -> Result<ExitCode> {
-    let hosts = hosts(rest);
-    if hosts.is_empty() {
-        return Err(format!(
-            "usage: {COMMAND} request NAME --host HOST, for example --host \"*.fal.run\", \
-             or {COMMAND} request NAME --replace for a new key at the same hosts"
-        ));
+fn print_usage() -> Result<ExitCode> {
+    eprint!("{}", USAGE.replace('$', COMMAND));
+    Ok(ExitCode::from(2))
+}
+
+/// Takes `FLAG VALUE` or `FLAG=VALUE` off the front of the arguments, if it is there.
+fn option<'a>(args: &mut &[&'a str], flag: &str) -> Result<Option<&'a str>> {
+    let Some((&first, mut rest)) = args.split_first() else { return Ok(None) };
+    let value = if first == flag {
+        match rest.split_first() {
+            // Another flag is not a value.
+            Some((&value, after)) if !value.starts_with('-') => {
+                rest = after;
+                value
+            }
+            _ => "",
+        }
+    } else {
+        match first.strip_prefix(flag).and_then(|v| v.strip_prefix('=')) {
+            Some(value) => value,
+            None => return Ok(None),
+        }
+    };
+    if value.is_empty() {
+        return Err(format!("{flag} needs a value"));
     }
+    *args = rest;
+    Ok(Some(value))
+}
+
+/// Takes the leading `--env-file` flags off. What follows is not ours.
+fn env_files<'a, 'b>(mut args: &'b [&'a str]) -> Result<(Vec<&'a str>, &'b [&'a str])> {
+    let mut files = Vec::new();
+    while let Some(file) = option(&mut args, "--env-file")? {
+        files.push(file);
+    }
+    Ok((files, args))
+}
+
+fn run(args: &[&str]) -> Result<ExitCode> {
+    let (files, rest) = env_files(args)?;
+    let command = match rest {
+        ["--", command @ ..] => command,
+        [first, ..] if first.starts_with('-') => {
+            return Err(format!("unknown option {first}; put -- before the command"));
+        }
+        command => command,
+    };
+    if command.is_empty() {
+        return print_usage();
+    }
+    run::run(&files, command)
+}
+
+fn request(name: &str, mut rest: &[&str]) -> Result<ExitCode> {
+    let usage = || {
+        format!(
+            "usage: {COMMAND} request NAME [--as VARIABLE] [--env-file FILE] --host HOST, for example \
+             --host \"*.fal.run\", or {COMMAND} request NAME --replace for a new key at the same hosts"
+        )
+    };
+    let (mut hosts, mut variable, mut file) = (None, None, None);
+    while let Some(&next) = rest.first() {
+        let again = if let Some(value) = option(&mut rest, "--host")? {
+            hosts.replace(value).is_some()
+        } else if let Some(value) = option(&mut rest, "--as")? {
+            variable.replace(value).is_some()
+        } else if let Some(value) = option(&mut rest, "--env-file")? {
+            file.replace(value).is_some()
+        } else {
+            return Err(format!("unknown argument {next}; {}", usage()));
+        };
+        if again {
+            return Err(usage());
+        }
+    }
+    let hosts = split_hosts(hosts.unwrap_or_default());
+    if hosts.is_empty() || name.starts_with('-') {
+        return Err(usage());
+    }
+    if let Some(v) = variable.filter(|v| !envfile::valid_variable(v)) {
+        return Err(format!("invalid variable name {v:?}; use letters, digits and _, not starting with a digit"));
+    }
+    let variable = variable.unwrap_or(name);
+    let target = file.unwrap_or(envfile::DEFAULT);
     let access = Request::Access { name: name.into(), project: project_root()?, hosts };
     // Find problems with the file before bothering the human.
-    envfile::check(".env.local", name)?;
+    envfile::check(target, variable, name)?;
     ask_human(&access, || {
-        envfile::add(".env.local", name)?;
-        println!("{name} is ready and referenced in .env.local. Start the app with: {COMMAND} run -- <command>");
+        envfile::add(target, variable, name)?;
+        let under = if variable == name { String::new() } else { format!(" as {variable}") };
+        let flag = file.map_or(String::new(), |f| format!(" --env-file {}", envfile::quoted(f)));
+        println!(
+            "{name} is ready and referenced{under} in {target}. Start the app with: {COMMAND} run{flag} -- <command>"
+        );
         Ok(())
     })
 }
@@ -163,10 +249,20 @@ fn hosts(rest: &[&str]) -> Vec<String> {
         [flag] => flag.strip_prefix("--host=").unwrap_or_default(),
         _ => "",
     };
+    split_hosts(hosts)
+}
+
+fn split_hosts(hosts: &str) -> Vec<String> {
     hosts.split(',').map(|h| h.trim().to_lowercase()).filter(|h| !h.is_empty()).collect()
 }
 
-fn list() -> Result<ExitCode> {
+fn list(args: &[&str]) -> Result<ExitCode> {
+    let (files, rest) = env_files(args)?;
+    if !rest.is_empty() {
+        return print_usage();
+    }
+    // Before anything is printed, because a named file may be missing.
+    let refs = envfile::refs(&files)?;
     let items = match kilit_client::call(&Request::List { project: project_root()? })? {
         Response::Granted { items } => items,
         other => return Err(kilit_client::unexpected(other)),
@@ -179,11 +275,9 @@ fn list() -> Result<ExitCode> {
         }
         println!("{line}");
     }
-    let refs = envfile::refs(&envfile::FILES)?;
-    let missing: std::collections::BTreeSet<_> =
-        refs.values().filter(|n| !items.iter().any(|i| i.name == **n)).collect();
-    for name in &missing {
-        println!("{name}  no access  run: {COMMAND} request {name} --host HOST");
+    let missing = envfile::missing(&refs, &items, !files.is_empty());
+    for (name, command) in &missing {
+        println!("{name}  no access  run: {command} --host HOST");
     }
     if items.is_empty() && missing.is_empty() {
         println!("This project has no secrets yet. Ask for one with: {COMMAND} request NAME --host HOST");

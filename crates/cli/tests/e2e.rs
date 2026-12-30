@@ -21,6 +21,8 @@ use tokio_rustls::rustls;
 mod attacks;
 #[path = "e2e/consent.rs"]
 mod consent;
+#[path = "e2e/envfiles.rs"]
+mod envfiles;
 #[path = "e2e/history.rs"]
 mod history;
 
@@ -478,7 +480,7 @@ fn list_shows_only_this_project_and_no_values() {
     assert_eq!(
         text(&o),
         format!(
-            "FAL_KEY  ready  *.fal.run  used 0 of 2 today\nNEW_KEY  no access  run: {COMMAND} request NEW_KEY --host HOST\n"
+            "FAL_KEY  ready  *.fal.run  used 0 of 2 today\nNEW_KEY  no access  run: {COMMAND} request NEW_KEY --as NEW --host HOST\n"
         )
     );
 }

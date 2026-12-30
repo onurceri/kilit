@@ -19,7 +19,7 @@ use hyper_util::client::legacy::{Client, connect::HttpConnector, connect::dns::N
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use kilit_protocol::brand::{COMMAND, NAME};
 use kilit_protocol::history::{Happened, Reason};
-use kilit_protocol::{DAY, SCHEME, host_covers, now};
+use kilit_protocol::{DAY, SCHEME, host_covers, now, valid_name};
 use kilit_providers::Provider;
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
@@ -76,6 +76,8 @@ enum Refusal {
     Header(String, String, String),
     /// The secret whose use could not be counted, and why.
     Broken(String, String),
+    /// A `secret://` reference to a key that this run does not have.
+    Unselected(String),
 }
 
 /// Whether a key for this host belongs in a header.
@@ -90,6 +92,12 @@ fn authenticates(header: &str) -> bool {
     const OTHERS: [&str; 6] = ["idempotency", "csrf", "xsrf", "websocket", "cache", "surrogate"];
     let last = header.rsplit(['-', '_']).next().unwrap_or_default();
     (ENDS.contains(&last) || last == "apikey") && !OTHERS.iter().any(|o| header.contains(o))
+}
+
+/// The names in the `secret://NAME` references of a text.
+fn references(text: &str) -> impl Iterator<Item = &str> {
+    let part = |c: char| !(c.is_ascii_alphanumeric() || c == '_');
+    text.split(SCHEME).skip(1).filter_map(move |rest| rest.split(part).next()).filter(|name| valid_name(name))
 }
 
 /// One `run` command, with a certificate authority that only it trusts.
@@ -109,20 +117,22 @@ pub(crate) struct Session {
 }
 
 impl Refusal {
-    fn reason(&self) -> (&str, Reason) {
-        match self {
+    /// What the history says, if it has words for it.
+    fn reason(&self) -> Option<(&str, Reason)> {
+        Some(match self {
             Self::Limit(name, _) => (name, Reason::Limit),
             Self::Expired(name) => (name, Reason::Expired),
             Self::Taken(name) => (name, Reason::NoAccess),
             Self::Header(name, ..) => (name, Reason::Header),
             Self::Broken(name, _) => (name, Reason::Error),
-        }
+            Self::Unselected(_) => return None,
+        })
     }
 }
 
 impl Session {
     fn record(&self, refusal: &Refusal, host: &str, log: &Log) {
-        let (name, reason) = refusal.reason();
+        let Some((name, reason)) = refusal.reason() else { return };
         if self.refused.lock().unwrap().insert((name.into(), host.into(), reason, now() / DAY)) {
             log.add(Happened::Blocked, name, &self.project, self.tool, &[host.to_owned()], Some(reason));
         }
@@ -260,6 +270,14 @@ impl Session {
                 };
                 return Err(Refusal::Header(s.name.clone(), header.to_string(), right));
             }
+        }
+        // An app that reads an env file itself may name a key that was not selected. The
+        // host would only answer that the key is wrong.
+        let selected = |name: &str| secrets.iter().any(|s| s.name == name);
+        let auth = headers.iter().filter(|(h, _)| authenticates(h.as_str()) || belongs(host, h.as_str()));
+        let mut named = auth.filter_map(|(_, v)| v.to_str().ok()).flat_map(references);
+        if let Some(name) = named.find(|name| !selected(name)) {
+            return Err(Refusal::Unselected(name.to_owned()));
         }
         let used = |s: &&SessionSecret| {
             let mut texts = headers.values().filter_map(|v| v.to_str().ok());
@@ -555,9 +573,10 @@ async fn forward(
             return Ok(reply(StatusCode::TOO_MANY_REQUESTS, text));
         }
         Err(Refusal::Expired(name)) => {
+            // No command to copy: the service knows neither the variable nor the env file.
             let text = format!(
-                "{NAME}: this project's access to {name} expired. Ask the human again with: \
-                 {COMMAND} request {name} --host {host}\n"
+                "{NAME}: this project's access to {name} expired. `{COMMAND} list`, with the same --env-file \
+                 options as this run, shows the command that asks the human again. Its HOST is {host}\n"
             );
             return Ok(reply(StatusCode::FORBIDDEN, text));
         }
@@ -565,6 +584,13 @@ async fn forward(
             let text = format!(
                 "{NAME}: the human took this project's access to {name} away, or deleted the key. Do not ask for it again \
                  without checking with them. If they allow it, start this command again\n"
+            );
+            return Ok(reply(StatusCode::FORBIDDEN, text));
+        }
+        Err(Refusal::Unselected(name)) => {
+            let text = format!(
+                "{NAME}: {name} is not selected in this run, so it was not filled in. Check the env files that the \
+                 app reads and those that `{COMMAND} run` was started with. The request was not sent\n"
             );
             return Ok(reply(StatusCode::FORBIDDEN, text));
         }
@@ -699,6 +725,14 @@ mod tests {
         for text in ["secret://A_KEY_2", "secret://A_KEY2", "secret://B_KEY", "A_KEY", ""] {
             assert_eq!(fill(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn finds_the_names_of_references() {
+        let names: Vec<_> =
+            references("Key secret://A_KEY, secret://A_KEY_2:x secret://B secret://lower secret://").collect();
+        assert_eq!(names, ["A_KEY", "A_KEY_2", "B"]);
+        assert_eq!(references("secret://A_KEYx").count(), 0);
     }
 
     #[test]
