@@ -110,9 +110,9 @@ Kilit does not see it. Approving a key needs only Touch ID or your login passwor
 
 | What | Where |
 |---|---|
-| Programs and saved keys | `/Library/Application Support/dev.secretbroker` |
-| Start of the service | `/Library/LaunchDaemons/dev.secretbroker.secretd.plist` |
-| Start of the window and of the Touch ID prompt | `/Library/LaunchAgents/dev.secretbroker.{app,approver}.plist` |
+| Programs and saved keys | `/Library/Application Support/dev.kilit` |
+| Start of the service | `/Library/LaunchDaemons/dev.kilit.secretd.plist` |
+| Start of the window and of the Touch ID prompt | `/Library/LaunchAgents/dev.kilit.{app,approver}.plist` |
 | Links to the command and the app | `/usr/local/bin/kilit`, `/Applications/Kilit.app` |
 | Account of the service, which nobody can log in to | `_secretd` |
 

@@ -32,7 +32,7 @@ PIN is enough), [Rust](https://rustup.rs) with the C++ build tools it offers, an
 
 4. These must **fail**, in the normal terminal:
 
-       dir "C:\Program Files\dev.secretbroker\data"
+       dir "C:\Program Files\dev.kilit\data"
        kilit request TEST_KEY --host example.com     (cancel the Windows Hello prompt)
 
 5. `kilit approve` in a second terminal while a request waits: the same, without the window.
