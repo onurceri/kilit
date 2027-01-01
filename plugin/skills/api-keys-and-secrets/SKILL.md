@@ -22,16 +22,24 @@ one replaces it in HTTPS authentication headers, such as `Authorization` or `X-A
 on the way to the approved hosts. The same happens to `secret://NAME`, which code sees
 that reads `.env.local` itself. So do not send it in a URL, a body or another header.
 
+For another key per environment or project under the same variable, name the key for
+it: `kilit request FAL_STAGING --as FAL_KEY --env-file .env.staging --host fal.run`,
+then `kilit run --env-file .env.staging -- COMMAND`. Only the named files are read;
+`--env-file` can be repeated, and `kilit list` takes it too.
+
 When something fails:
 
 - *Something blocks the way to the background service*: your sandbox does. Run the same
   command outside it, which the human has to allow. If they do not, stop and tell them.
 - *Daily limit*: stop and tell the human, who can raise it.
-- *Access expired*, or `kilit list` no longer shows the key: request it again.
+- *Access expired*, or `kilit list` no longer shows the key as ready: request it again,
+  with the command that `kilit list` shows, given the same `--env-file` as the run.
 - *The human took the access away*: stop and tell them. Do not request it again on your own.
 - *`kilit run` waits*: the human wants to allow every run that uses this key, or has to
   unlock the saved keys once after the computer started. Tell them.
   If they declined, do not start it again without checking with them.
+- *A key is not selected in this run*: the code read an env file that names another
+  key. Start it with the `--env-file` that fits, or stop it from reading that file.
 - *401 or 403 from an approved host*: the saved key is wrong or lacks a permission.
   Do not debug the placeholder. Tell the human what the host answered, then ask
   for a new key with `kilit request NAME --replace`. The old key stays until they

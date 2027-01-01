@@ -1,6 +1,6 @@
 //! Takes everything off the computer again. Only the saved keys need a decision.
 
-use crate::{Result, envfile, overview, service, setup};
+use crate::{Result, overview, service, setup};
 use kilit_protocol::brand::{COMMAND, NAME};
 use kilit_protocol::{OverviewItem, Request, Response};
 use std::io::{IsTerminal, Write, stdin, stdout};
@@ -94,16 +94,38 @@ fn mention_projects(keys: &[OverviewItem]) {
     let mut projects: Vec<&str> = keys.iter().flat_map(|k| &k.projects).map(|p| p.project.as_str()).collect();
     projects.sort();
     projects.dedup();
-    let refers = |dir: &&str| {
-        envfile::FILES
-            .iter()
-            .any(|f| fs::read_to_string(Path::new(dir).join(f)).is_ok_and(|t| t.contains("=secret://")))
-    };
-    let projects: Vec<_> = projects.into_iter().filter(refers).collect();
+    let projects: Vec<_> = projects.into_iter().filter(|p| refers(Path::new(p))).collect();
     if !projects.is_empty() {
         println!(
             "These projects still have secret:// lines in their .env files, which need a real value without {COMMAND}:"
         );
         projects.iter().for_each(|p| println!("  {p}"));
+    }
+}
+
+/// Whether a `.env` file of any kind in the folder has a reference.
+fn refers(folder: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(folder) else { return false };
+    entries.flatten().any(|e| {
+        // Only plain files: some tools make `.env` a pipe, and reading it would wait.
+        e.file_name().to_string_lossy().starts_with(".env")
+            && e.path().is_file()
+            && fs::read_to_string(e.path()).is_ok_and(|t| t.contains("=secret://"))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_references_in_every_env_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let write = |file: &str, text: &str| fs::write(folder.path().join(file), text).unwrap();
+        write("notes.env", "A=secret://A");
+        write(".env", "A=plain");
+        assert!(!refers(folder.path()));
+        write(".env.production", "A=secret://A");
+        assert!(refers(folder.path()));
     }
 }

@@ -146,6 +146,25 @@ them stricter: asking less or lasting longer needs your approval.
 The tray icon opens the same things in a window; **+** adds a key there. Try it with
 [`examples/image-page`](examples/image-page/server.js).
 
+### Another key per environment or project
+
+A variable and the key that it gets can have different names, so `FAL_KEY` can be one key
+while you develop and another for staging:
+
+    kilit request FAL_STAGING --as FAL_KEY --env-file .env.staging --host fal.run
+    kilit run --env-file .env.staging -- npm run dev
+
+The first command writes `FAL_KEY=secret://FAL_STAGING` to `.env.staging`. With `--env-file`,
+`run` and `list` read only the files that you name, not `.env` and `.env.local`. Name several to
+combine them: a later one wins, and a plain value in it takes the reference away. Kilit takes
+only the `secret://` lines from these files. Other settings are for the app to load. To use one
+key everywhere, keep its name and nothing changes.
+
+`--env-file` chooses keys, it is no security boundary: an agent can name any file. What protects
+a key is its own approval, and `kilit ask FAL_PRODUCTION every-run` to be asked before each run.
+Before you commit a `.env.production` with a reference, know that tools such as Next.js also
+read it in a real deployment, where there is no Kilit to replace it.
+
 ### Clients
 
 A program works if it uses the proxy and the certificate in its environment. `kilit run` sets
@@ -226,7 +245,8 @@ your keys.
 lives as long as the command. The background service, `secretd`, only opens connections
 to hosts you approved for that project; everything else passes through encrypted. It is
 the only program that holds keys, and no command or message returns one. An app that reads
-`.env.local` itself sends `secret://FAL_KEY` instead of the placeholder; that works too.
+`.env.local` itself sends `secret://FAL_KEY` instead of the placeholder; that works too, if
+the run selected that key. Otherwise the request is refused.
 
 When access expires or you take it away, open requests and WebSockets with that key end, too.
 A command that still runs is told so with its next request, and has to start again after you
@@ -300,7 +320,8 @@ Production needs its own secret store. This is for development on your computer.
 - Programs that ignore `HTTPS_PROXY`. Node needs version 22.21 or 24.5 and later.
 - Go programs on macOS and Windows, and `curl.exe` and .NET on Windows, which only
   trust the system's certificates.
-- Two values for the same name. Projects share one `FAL_KEY`.
+- Two values under one key name: all projects share the one `FAL_KEY`. Save another value
+  under another name and [refer to it](#another-key-per-environment-or-project).
 - A company proxy: `kilit run` replaces an existing `HTTPS_PROXY`.
 - Approving over SSH on macOS. Someone has to be logged in on the Mac's screen.
 

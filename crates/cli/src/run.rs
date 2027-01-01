@@ -3,22 +3,32 @@ use kilit_protocol::{Ask, GrantedItem, Request, Response};
 use std::fs;
 use std::process::{Child, Command, ExitCode};
 
-pub fn run(command: &[&str]) -> Result<ExitCode> {
-    let refs = envfile::refs(&envfile::FILES)?;
+pub fn run(files: &[&str], command: &[&str]) -> Result<ExitCode> {
+    let refs = envfile::refs(files)?;
+    let mut missing = Default::default();
     if !refs.is_empty() {
         let items = match kilit_client::call(&Request::List { project: project_root()? })? {
             Response::Granted { items } => items,
             other => return Err(kilit_client::unexpected(other)),
         };
-        let asks = |i: &GrantedItem| i.rules.ask == Ask::EveryRun && refs.values().any(|n| *n == i.name);
+        let asks = |i: &GrantedItem| i.rules.ask == Ask::EveryRun && refs.values().any(|r| r.name == i.name);
         for item in items.iter().filter(|i| asks(i)) {
             eprintln!("Waiting for the human, who allows every run that uses {}.", item.name);
         }
+        missing = envfile::missing(&refs, &items, !files.is_empty());
     }
+    let refs = refs.into_iter().map(|(variable, r)| (variable, r.name)).collect();
     // `_session` must stay open: closing it ends the proxy session.
     let (response, _session) = kilit_client::open(&Request::Session { project: project_root()?, refs })?;
     let Response::Session { proxy, ca_pem, env } = response else {
-        return Err(kilit_client::unexpected(response));
+        // The service records the blocked run, but does not know the files, so the command
+        // that fits them is put together here.
+        let message = kilit_client::unexpected(response);
+        let better = missing.iter().find_map(|(name, command)| {
+            let start = format!("this project has no access to {name:?};");
+            message.starts_with(&start).then(|| format!("{start} run: {command} --host HOST"))
+        });
+        return Err(better.unwrap_or(message));
     };
 
     let dir = tempfile::Builder::new().prefix("kilit-run-").tempdir().map_err(|e| e.to_string())?;
