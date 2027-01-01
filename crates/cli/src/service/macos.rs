@@ -256,6 +256,10 @@ fn stop() {
         for (suffix, ..) in AGENTS {
             let _ = launchctl(&["bootout", &format!("{session}/{}", label(suffix))]);
         }
+        // The human can also have opened the app from Finder or from a build folder. launchd does
+        // not know that one, which would stay beside the new one with the old code.
+        let user = session.trim_start_matches("gui/");
+        let _ = run("/usr/bin/pkill", &["-x", "-U", user, &format!("{NAME} App")]);
     }
     let _ = launchctl(&["bootout", &format!("system/{}", label("secretd"))]);
 }
